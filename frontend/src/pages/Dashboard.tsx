@@ -426,10 +426,10 @@ export const Dashboard: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-xs font-semibold text-fintrust-light-text dark:text-fintrust-dark-text">
-                    PostgreSQL 16 & pgvector
+                    {systemHealth?.database_backend === 'sqlite' ? 'SQLite Local Dev' : 'PostgreSQL 16 & pgvector'}
                   </div>
                   <div className="text-[10px] text-fintrust-slate font-mono">
-                    HNSW 384d · GIN Full-Text
+                    {systemHealth?.database_backend === 'sqlite' ? '384d Vectors · Keyword Fallback' : 'HNSW 384d · GIN Full-Text'}
                   </div>
                 </div>
               </div>
@@ -448,13 +448,13 @@ export const Dashboard: React.FC = () => {
                   <div className="text-xs font-semibold text-fintrust-light-text dark:text-fintrust-dark-text">
                     LLM Provider Service
                   </div>
-                  <div className="text-[10px] text-fintrust-slate font-mono truncate max-w-[130px]">
-                    {llmHealth?.provider || 'Gemini 2.5'} ({llmHealth?.model || 'active'})
+                  <div className="text-[10px] text-fintrust-slate font-mono truncate max-w-[150px]">
+                    {llmHealth?.active_provider || llmHealth?.provider || 'mock'} ({llmHealth?.model || llmHealth?.configured_model || 'active'})
                   </div>
                 </div>
               </div>
               <Badge variant={llmHealth?.healthy !== false ? 'success' : 'warning'} size="sm">
-                {llmHealth?.status || 'HEALTHY'}
+                {(llmHealth?.status || 'HEALTHY').toUpperCase()}
               </Badge>
             </div>
 

@@ -3,7 +3,9 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.dependencies import get_current_user
 from app.core.exceptions import EntityAlreadyExistsError, EntityNotFoundError
+from app.db.models.user import User
 from app.db.session import get_db
 from app.schemas.tenant import TenantCreate, TenantResponse
 from app.services.tenant_service import TenantService
@@ -32,6 +34,19 @@ def list_tenants(
 ) -> List[TenantResponse]:
     tenant_service = TenantService(db)
     return tenant_service.list_tenants(skip=skip, limit=limit)
+
+
+@router.get("/current", response_model=TenantResponse)
+def get_current_tenant(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+) -> TenantResponse:
+    """Returns the authenticated user's active tenant."""
+    tenant_service = TenantService(db)
+    try:
+        return tenant_service.get_tenant_by_id(current_user.tenant_id)
+    except EntityNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.get("/{tenant_id}", response_model=TenantResponse)

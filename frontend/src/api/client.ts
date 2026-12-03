@@ -373,7 +373,14 @@ class ApiClient {
   }
 
   // --- LLM & System Health ---
-  async getLLMHealth(): Promise<{ status: string; provider: string; model: string; healthy: boolean }> {
+  async getLLMHealth(): Promise<{
+    status: string;
+    active_provider: string;
+    configured_model: string;
+    provider: string;
+    model: string;
+    healthy: boolean;
+  }> {
     const res = await fetch(`${BASE_URL}/llm/health`, {
       method: 'GET',
       headers: this.getHeaders(),
@@ -381,7 +388,13 @@ class ApiClient {
     return this.handleResponse<any>(res);
   }
 
-  async getSystemHealth(): Promise<{ status: string; service: string; environment: string; version: string }> {
+  async getSystemHealth(): Promise<{
+    status: string;
+    service: string;
+    environment: string;
+    database_backend?: string;
+    version: string;
+  }> {
     const res = await fetch('/health', {
       method: 'GET',
     });

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
   Search,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../api/client';
 import { Badge } from '../ui/Badge';
 
 interface TopbarProps {
@@ -31,19 +32,36 @@ export const Topbar: React.FC<TopbarProps> = ({
   const { theme, toggleTheme } = useTheme();
   const { user, tenant, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setUserDropdownOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setPendingCount(0);
+      return;
+    }
+    api.listWorkflows({ approval_status: 'PENDING_APPROVAL', limit: 20 })
+      .then((wfs) => setPendingCount(wfs.length))
+      .catch(() => {});
+  }, [user, location.pathname]);
 
   // Format breadcrumbs from pathname
   const pathParts = location.pathname.split('/').filter(Boolean);
@@ -116,13 +134,57 @@ export const Topbar: React.FC<TopbarProps> = ({
         </button>
 
         {/* Notifications */}
-        <button
-          className="p-1.5 rounded-md text-fintrust-slate hover:text-fintrust-light-text dark:text-fintrust-dark-muted dark:hover:text-fintrust-dark-text hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors relative"
-          title="Notifications"
-        >
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-blue-500" />
-        </button>
+        <div className="relative" ref={notifRef}>
+          <button
+            onClick={() => setNotifOpen(!notifOpen)}
+            className="p-1.5 rounded-md text-fintrust-slate hover:text-fintrust-light-text dark:text-fintrust-dark-muted dark:hover:text-fintrust-dark-text hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors relative"
+            title="Notifications"
+          >
+            <Bell className="w-4 h-4" />
+            {pendingCount > 0 && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-64 rounded-md bg-white dark:bg-fintrust-dark-surface border border-fintrust-light-border dark:border-fintrust-dark-border shadow-lg py-2 z-50 text-xs">
+              <div className="px-3.5 py-1.5 border-b border-fintrust-light-border dark:border-fintrust-dark-border font-semibold text-fintrust-light-text dark:text-fintrust-dark-text">
+                Governance Alerts
+              </div>
+              {user ? (
+                <div className="py-1">
+                  <button
+                    onClick={() => {
+                      setNotifOpen(false);
+                      navigate('/approvals');
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-fintrust-light-subtle dark:hover:bg-fintrust-dark-elevated flex items-center justify-between"
+                  >
+                    <span className="text-fintrust-light-text dark:text-fintrust-dark-text">
+                      Pending Human Approvals
+                    </span>
+                    <Badge variant={pendingCount > 0 ? 'warning' : 'success'} size="sm">
+                      {pendingCount}
+                    </Badge>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setNotifOpen(false);
+                      navigate('/audit-logs');
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-fintrust-light-subtle dark:hover:bg-fintrust-dark-elevated text-fintrust-slate dark:text-fintrust-dark-muted"
+                  >
+                    View Immutable Audit Stream →
+                  </button>
+                </div>
+              ) : (
+                <div className="px-3.5 py-2.5 text-fintrust-slate">
+                  Sign in to view pending approvals and alerts.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* User profile dropdown or Sign-in button */}
         {user ? (

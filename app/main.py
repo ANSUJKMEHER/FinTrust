@@ -111,10 +111,12 @@ async def generic_exception_handler(request: Request, exc: Exception):
 # Health Check (Legacy summary)
 @app.get("/health", tags=["Health"])
 def health_check():
+    db_backend = "sqlite" if settings.SQLALCHEMY_DATABASE_URI.startswith("sqlite") else "postgresql"
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
         "environment": settings.ENVIRONMENT,
+        "database_backend": db_backend,
         "version": "1.0.0"
     }
 

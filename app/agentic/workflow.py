@@ -147,12 +147,14 @@ def route_after_evaluation(state: AgenticWorkflowState) -> Literal["human_approv
     """
     Decide whether to pause for human approval, iterate research, or generate report.
     """
-    # 1. Check for human approval requirement
+    # 1. Check for human approval requirement (conflicts or explicit user request)
     conflicts = state.get("identified_conflicts", [])
     unresolved_conflicts = [c for c in conflicts if c.get("resolution_strategy") == "ESCALATE_TO_HUMAN"]
+    metadata = state.get("metadata") or {}
+    require_explicit_approval = bool(metadata.get("require_human_approval"))
     approval_status = state.get("human_approval_status", "NOT_REQUIRED")
     
-    if unresolved_conflicts and approval_status not in ["APPROVED", "REJECTED"]:
+    if (unresolved_conflicts or require_explicit_approval) and approval_status not in ["APPROVED", "REJECTED"]:
         return "human_approval_node"
         
     # 2. Check if iterative refinement is required and allowed

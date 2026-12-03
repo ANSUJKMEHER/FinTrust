@@ -30,10 +30,10 @@ interface ResearchMessage {
 }
 
 const SUGGESTED_QUERIES = [
-  'What are the mandatory regulatory deadlines for filing Suspicious Activity Reports (SARs)?',
-  'What is the minimum monetary threshold requiring enhanced customer due diligence (EDD)?',
-  'Compare transaction monitoring reporting thresholds between Policy Version 1 and Version 2.',
-  'What are the penalties or sanctions for willful non-compliance under the Bank Secrecy Act?',
+  'What are the mandatory SAR filing thresholds and deadlines under BSA regulations?',
+  'What is the beneficial ownership threshold for standard entities versus high-risk sectors?',
+  "What was Apex Financial's Common Equity Tier 1 (CET1) capital ratio and net income in Q3 2026?",
+  'What was Global Alpha Fund AUM, Value at Risk (VaR), and Sharpe Ratio in Q3 2026?',
 ];
 
 export const Research: React.FC = () => {

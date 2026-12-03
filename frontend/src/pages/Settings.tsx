@@ -23,13 +23,18 @@ export const Settings: React.FC = () => {
   const { theme, setTheme } = useTheme();
 
   const [llmHealth, setLlmHealth] = useState<any>(null);
+  const [sysHealth, setSysHealth] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchLLMHealth = async () => {
     setLoading(true);
     try {
-      const res = await api.getLLMHealth();
-      setLlmHealth(res);
+      const [llmRes, sysRes] = await Promise.allSettled([
+        api.getLLMHealth(),
+        api.getSystemHealth(),
+      ]);
+      if (llmRes.status === 'fulfilled') setLlmHealth(llmRes.value);
+      if (sysRes.status === 'fulfilled') setSysHealth(sysRes.value);
     } catch (err) {
       console.error('Failed to get LLM health:', err);
     } finally {
@@ -60,8 +65,8 @@ export const Settings: React.FC = () => {
             <User className="w-4 h-4 text-fintrust-primary" />
             <CardTitle>User Identity & Role-Based Access Control</CardTitle>
           </div>
-          <Badge variant="success" size="sm">
-            AUTHENTICATED
+          <Badge variant={user ? 'success' : 'warning'} size="sm">
+            {user ? 'AUTHENTICATED' : 'SIGNED OUT'}
           </Badge>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -69,32 +74,36 @@ export const Settings: React.FC = () => {
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Email Address</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono">
-                {user?.email || 'compliance@fintrust.internal'}
+                {user?.email || 'Not signed in'}
               </div>
             </div>
 
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Full Name</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated">
-                {user?.full_name || 'Senior Compliance Officer'}
+                {user?.full_name || 'Not signed in'}
               </div>
             </div>
 
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Assigned RBAC Roles</span>
               <div className="flex gap-1.5 flex-wrap">
-                {(user?.roles || ['COMPLIANCE_OFFICER']).map((r) => (
-                  <Badge key={r} variant="primary" size="sm">
-                    {r}
-                  </Badge>
-                ))}
+                {user?.roles?.length ? (
+                  user.roles.map((r) => (
+                    <Badge key={r} variant="primary" size="sm">
+                      {r}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-fintrust-slate">None (sign in required)</span>
+                )}
               </div>
             </div>
 
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">User UUID</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono text-[11px] truncate">
-                {user?.id || '9f81ca7b-3d62-4217-b088-7e3e7f4c3291'}
+                {user?.id || '—'}
               </div>
             </div>
           </div>
@@ -117,14 +126,14 @@ export const Settings: React.FC = () => {
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Tenant Name</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-semibold">
-                {tenant?.name || 'FinTrust Primary Enterprise'}
+                {tenant?.name || 'Not signed in'}
               </div>
             </div>
 
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Tenant ID (UUID)</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono text-[11px] truncate">
-                {tenant?.id || user?.tenant_id || '7c9a6321-4f11-4a25-9988-bb31a92e88a0'}
+                {tenant?.id || user?.tenant_id || '—'}
               </div>
             </div>
           </div>
@@ -193,14 +202,14 @@ export const Settings: React.FC = () => {
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">LLM Provider</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono">
-                {llmHealth?.provider || 'Google Gemini'}
+                {llmHealth?.active_provider || llmHealth?.provider || 'loading...'}
               </div>
             </div>
 
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Active Model</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono">
-                {llmHealth?.model || 'gemini-2.5-pro / mock-fallback'}
+                {llmHealth?.model || llmHealth?.configured_model || 'loading...'}
               </div>
             </div>
 
@@ -214,7 +223,9 @@ export const Settings: React.FC = () => {
             <div>
               <span className="font-semibold text-fintrust-slate block mb-1">Vector Index Algorithm</span>
               <div className="p-2.5 rounded border border-fintrust-light-border dark:border-fintrust-dark-border bg-fintrust-light-subtle dark:bg-fintrust-dark-elevated font-mono">
-                PostgreSQL pgvector HNSW (Cosine Distance)
+                {sysHealth?.database_backend === 'sqlite'
+                  ? 'SQLite Local Cosine + Keyword Fallback'
+                  : 'PostgreSQL pgvector HNSW (Cosine Distance)'}
               </div>
             </div>
           </div>

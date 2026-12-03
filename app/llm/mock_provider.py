@@ -90,7 +90,9 @@ class MockLLMProvider(BaseLLMProvider):
             ]
 
         # 1. SAR / Suspicious Activity & BSA Section 5318(g)
-        if any(k in query_lower for k in ["sar", "suspicious", "5318", "threshold", "filing window"]):
+        if any(k in query_lower for k in ["sar", "suspicious", "5318", "filing window"]) or (
+            "threshold" in query_lower and "bsa" in query_lower
+        ):
             target = next((b for b in evidence_blocks if "5318" in b[4] or "sar" in b[4].lower() or "suspicious" in b[4].lower()), None)
             if target:
                 eid, title, page, section, text = target
@@ -142,11 +144,17 @@ class MockLLMProvider(BaseLLMProvider):
                 )
 
         # 5. Customer Due Diligence (CDD) & Beneficial Ownership
-        if any(k in query_lower for k in ["cdd", "beneficial owner", "25 percent", "1010.230"]):
+        if any(k in query_lower for k in ["cdd", "beneficial owner", "beneficial ownership", "25 percent", "1010.230"]):
             target = next((b for b in evidence_blocks if "25 percent" in b[4] or "beneficial" in b[4].lower()), None)
             if target:
                 eid, title, page, section, text = target
                 cit = f"[{title.strip()}, {section.strip()}, Page {page.strip()}]"
+                if "10 percent" in text.lower():
+                    return (
+                        f"Under the FinCEN CDD Rule (31 CFR 1010.230), the standard beneficial ownership threshold is "
+                        f"25 percent or more equity ownership, while high-risk sectors or FATF Grey List jurisdictions "
+                        f"require an enhanced threshold of 10 percent or more {cit}."
+                    )
                 return (
                     f"Under the FinCEN CDD Rule (31 CFR 1010.230), financial institutions must identify and verify "
                     f"the identity of each beneficial owner who owns directly or indirectly 25 percent or more of equity interests {cit}."
@@ -186,23 +194,50 @@ class MockLLMProvider(BaseLLMProvider):
                     f"Reporting (ICFR), while Section 302 mandates quarterly CEO and CFO certification of disclosure controls {cit}."
                 )
 
-        # If evidence blocks exist but do not match the query topic -> principled refusal
+        # If evidence blocks exist, match meaningful query terms against evidence; otherwise refuse
         if evidence_blocks:
-            # Check if any evidence block has substantive keyword overlap (at least 50% of query keywords)
-            q_words = set(re.findall(r'\b\w{4,}\b', query_lower))
-            matched_any = False
+            stop_words = {
+                "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+                "are", "was", "were", "the", "and", "for", "with", "from", "that", "this",
+                "these", "those", "have", "has", "had", "does", "did", "can", "could",
+                "would", "should", "will", "into", "about", "under", "over", "between",
+                "regarding", "rules", "company", "tell", "give", "show", "explain", "versus",
+            }
+            raw_words = re.findall(r'\b[a-z0-9]{3,}\b', query_lower)
+            q_words = {w for w in raw_words if w not in stop_words} or set(raw_words)
+
+            best_block = None
+            best_score = 0.0
+            best_common: set = set()
             for b in evidence_blocks:
-                b_words = set(re.findall(r'\b\w{4,}\b', b[4].lower()))
+                eid, title, page, section, text = b
+                block_text = f"{title} {section} {text}".lower()
+                b_words = set(re.findall(r'\b[a-z0-9]{3,}\b', block_text))
                 common = q_words.intersection(b_words)
                 overlap_ratio = len(common) / max(1, len(q_words))
-                if overlap_ratio >= 0.50 and len(common) >= 3:
-                    matched_any = True
-                    eid, title, page, section, text = b
-                    cit = f"[{title.strip()}, {section.strip()}, Page {page.strip()}]"
-                    return f"Based on the provided documents: {text.strip()[:200]}... {cit}"
+                if (len(common) >= 2 and overlap_ratio >= 0.35) or (len(common) >= 1 and len(q_words) <= 2):
+                    if overlap_ratio > best_score:
+                        best_score = overlap_ratio
+                        best_block = b
+                        best_common = common
 
-            if not matched_any:
-                return settings.RAG_REFUSAL_MESSAGE
+            if best_block is not None:
+                eid, title, page, section, text = best_block
+                cit = f"[{title.strip()}, {section.strip()}, Page {page.strip()}]"
+                clean_text = re.sub(r'Hierarchy:\s*[^\n]+', '', text).strip()
+                sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+|\n+|(?:\s+-\s+)', clean_text) if s.strip()]
+                scored_sentences = sorted(
+                    sentences,
+                    key=lambda s: sum(1 for w in best_common if w in s.lower()),
+                    reverse=True,
+                )
+                relevant = [s for s in scored_sentences if any(w in s.lower() for w in best_common)]
+                excerpt = "; ".join((relevant or sentences)[:2])
+                if len(excerpt) > 380:
+                    excerpt = excerpt[:377].rstrip() + "..."
+                return f"Based on the retrieved compliance and financial records, {excerpt} {cit}"
+
+            return settings.RAG_REFUSAL_MESSAGE
 
         return settings.RAG_REFUSAL_MESSAGE
 

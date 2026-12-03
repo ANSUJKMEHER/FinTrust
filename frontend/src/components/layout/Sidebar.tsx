@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { api } from '../../api/client';
 import clsx from 'clsx';
 import {
   LayoutDashboard,
@@ -86,6 +87,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
+  const [dbLabel, setDbLabel] = useState('FinTrust Engine');
+
+  useEffect(() => {
+    api.getSystemHealth()
+      .then((res) => {
+        setDbLabel(res.database_backend === 'sqlite' ? 'SQLite Local' : 'PostgreSQL 16');
+      })
+      .catch(() => {});
+  }, []);
+
   return (
     <>
       {/* Mobile Backdrop */}
@@ -181,7 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <span className="text-[11px] font-mono text-fintrust-slate dark:text-fintrust-dark-muted truncate">
-                  PostgreSQL 16 · Online
+                  {dbLabel} · Online
                 </span>
               </div>
               <span className="text-[10px] font-mono px-1.5 py-0.5 bg-gray-200 dark:bg-gray-700 rounded text-gray-600 dark:text-gray-300">

@@ -1,8 +1,10 @@
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional
 import uuid
-from sqlalchemy import text
+import numpy as np
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.db.models.document_chunk import DocumentChunk
@@ -138,18 +140,28 @@ class ChunkRepository(BaseRepository[DocumentChunk]):
                 })
             return rows
         else:
-            # SQLite fallback for in-memory unit tests
+            # SQLite fallback with in-process cosine similarity ranking
             chunks = (
                 self.db.query(DocumentChunk)
                 .filter(
                     DocumentChunk.tenant_id == tenant_id,
                     DocumentChunk.document_id.in_(allowed_doc_ids)
                 )
-                .limit(limit)
                 .all()
             )
-            return [
-                {
+            q_vec = np.asarray(query_vector, dtype=np.float32) if query_vector else None
+            q_norm = float(np.linalg.norm(q_vec)) if q_vec is not None else 0.0
+
+            scored_rows = []
+            for c in chunks:
+                sim = 0.5
+                if q_vec is not None and q_norm > 0.0 and isinstance(c.embedding, list) and len(c.embedding) == len(query_vector):
+                    c_vec = np.asarray(c.embedding, dtype=np.float32)
+                    c_norm = float(np.linalg.norm(c_vec))
+                    if c_norm > 0.0:
+                        raw_sim = float(np.dot(q_vec, c_vec) / (q_norm * c_norm))
+                        sim = max(0.0, min(1.0, raw_sim))
+                scored_rows.append({
                     "chunk_id": c.id,
                     "document_id": c.document_id,
                     "document_version_id": c.document_version_id,
@@ -161,11 +173,11 @@ class ChunkRepository(BaseRepository[DocumentChunk]):
                     "token_count": c.token_count,
                     "document_title": c.document.title if c.document else "Untitled",
                     "document_classification": str(c.document.classification) if c.document else "INTERNAL",
-                    "cosine_distance": 0.1,
-                    "dense_score": 0.9,
-                }
-                for c in chunks
-            ]
+                    "cosine_distance": max(0.0, 1.0 - sim),
+                    "dense_score": sim,
+                })
+            scored_rows.sort(key=lambda r: r["dense_score"], reverse=True)
+            return scored_rows[:limit]
 
     def sparse_search(
         self,
@@ -295,19 +307,35 @@ class ChunkRepository(BaseRepository[DocumentChunk]):
                     })
             return rows
         else:
-            # SQLite fallback with ILIKE / LIKE
+            # SQLite fallback with stop-word-filtered keyword matching and overlap scoring
+            stop_words = {
+                "the", "is", "are", "was", "were", "what", "which", "when", "where",
+                "who", "how", "and", "or", "for", "with", "from", "that", "this",
+                "into", "about", "under", "have", "has", "does", "did", "can", "will",
+            }
+            all_tokens = [t for t in re.findall(r"[a-z0-9]+", clean_query.lower()) if len(t) >= 2]
+            keywords = [t for t in all_tokens if t not in stop_words] or all_tokens
+            if not keywords:
+                return []
+
             chunks = (
                 self.db.query(DocumentChunk)
                 .filter(
                     DocumentChunk.tenant_id == tenant_id,
                     DocumentChunk.document_id.in_(allowed_doc_ids),
-                    DocumentChunk.content.ilike(f"%{clean_query}%")
+                    or_(*[DocumentChunk.content.ilike(f"%{kw}%") for kw in keywords])
                 )
-                .limit(limit)
                 .all()
             )
-            return [
-                {
+            rows = []
+            q_lower = clean_query.lower()
+            for c in chunks:
+                content_lower = (c.content or "").lower()
+                matched = sum(1 for kw in keywords if kw in content_lower)
+                score = matched / len(keywords)
+                if q_lower in content_lower:
+                    score = min(1.0, score + 0.25)
+                rows.append({
                     "chunk_id": c.id,
                     "document_id": c.document_id,
                     "document_version_id": c.document_version_id,
@@ -319,7 +347,7 @@ class ChunkRepository(BaseRepository[DocumentChunk]):
                     "token_count": c.token_count,
                     "document_title": c.document.title if c.document else "Untitled",
                     "document_classification": str(c.document.classification) if c.document else "INTERNAL",
-                    "sparse_score": 0.5,
-                }
-                for c in chunks
-            ]
+                    "sparse_score": float(score),
+                })
+            rows.sort(key=lambda r: r["sparse_score"], reverse=True)
+            return rows[:limit]

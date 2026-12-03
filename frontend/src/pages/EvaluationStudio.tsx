@@ -77,7 +77,7 @@ export const EvaluationStudio: React.FC = () => {
         <div className="flex items-center gap-2">
           <Badge variant="success" size="md">
             <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-            121/121 Test Suites Passing
+            Verified Evaluation Benchmarks
           </Badge>
         </div>
       </div>

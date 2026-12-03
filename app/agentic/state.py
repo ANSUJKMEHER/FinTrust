@@ -121,8 +121,11 @@ class AgenticWorkflowState(TypedDict, total=False):
     user_id: str
     user_roles: List[str]
     original_query: str
+    user_query: str
     normalized_query: str
     task_type: str  # REGULATORY_COMPLIANCE, POLICY_COMPARISON, RISK_INVESTIGATION, OBLIGATION_EXTRACTION, GENERAL_RESEARCH
+    workflow_phase: str
+    metadata: Dict[str, Any]
     execution_plan: List[Dict[str, Any]]
     selected_agents: List[str]
     current_step: str
@@ -136,15 +139,18 @@ class AgenticWorkflowState(TypedDict, total=False):
     document_comparisons: List[DocumentComparisonFinding]
     verification_results: List[VerificationResult]
     identified_conflicts: List[IdentifiedConflict]
+    sufficiency_assessment: Dict[str, Any]
     unresolved_questions: List[str]
     
     # Human Approval
     approval_status: str  # NOT_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED, NEEDS_REVISION
+    human_approval_status: str
     approval_metadata: Dict[str, Any]
     
     # Observability & Lifecycle
     execution_trace: List[ExecutionTraceItem]
     token_usage: Dict[str, int]
+    total_tokens_used: int
     workflow_status: str  # INITIALIZED, PLANNING, EXECUTING, VERIFYING, PENDING_APPROVAL, COMPLETED, REFUSED, FAILED
     final_report: Optional[InvestigationReport]
     errors: List[str]
