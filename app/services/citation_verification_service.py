@@ -45,7 +45,54 @@ class VerificationSummary:
 
 
 class CitationVerificationService:
-    """Verifies whether generated claims are faithfully supported by cited evidence."""
+    """Verifies whether generated claims are faithfully supported by cited evidence.
+
+    Supports two transparent modes:
+    - Deterministic entity + lexical overlap verification (always active).
+    - Optional Hugging Face NLI Cross-Encoder (`cross-encoder/nli-deberta-v3-small`)
+      when `use_nli=True` and `sentence-transformers` is available.
+    """
+
+    _nli_model = None
+    _nli_model_name = "cross-encoder/nli-deberta-v3-small"
+
+    def __init__(self, use_nli: bool = False):
+        self.use_nli = use_nli
+        self.last_verification_mode = "entity_lexical"
+
+    @classmethod
+    def get_nli_model(cls):
+        import os
+        if os.environ.get("FINTRUST_USE_MOCK_EMBEDDINGS") == "1":
+            return False
+        if cls._nli_model is None:
+            try:
+                from sentence_transformers import CrossEncoder
+                cls._nli_model = CrossEncoder(cls._nli_model_name)
+            except Exception as e:
+                logger.warning(f"NLI model '{cls._nli_model_name}' unavailable ({e}); using entity+lexical mode.")
+                cls._nli_model = False
+        return cls._nli_model
+
+    def _nli_score_claim(self, premise: str, hypothesis: str) -> Optional[Tuple[str, float]]:
+        """Returns ('entailment'|'contradiction'|'neutral', probability) or None if unavailable."""
+        if not self.use_nli:
+            return None
+        model = self.get_nli_model()
+        if not model:
+            return None
+        try:
+            import numpy as np
+            logits = model.predict([(premise[:1800], hypothesis[:500])])[0]
+            exp = np.exp(logits - np.max(logits))
+            probs = exp / np.sum(exp)
+            # Standard label order for cross-encoder/nli-deberta-v3-small: contradiction, entailment, neutral
+            labels = ["contradiction", "entailment", "neutral"]
+            idx = int(np.argmax(probs))
+            return labels[idx], float(probs[idx])
+        except Exception as e:
+            logger.warning(f"NLI scoring failed: {e}")
+            return None
 
     # Regex patterns for deterministic financial/regulatory entity verification
     CURRENCY_REGEX = re.compile(r'\$[0-9,]+(?:\.[0-9]{2})?', re.IGNORECASE)
@@ -159,6 +206,13 @@ class CitationVerificationService:
             overlap = len(claim_words.intersection(evidence_words))
             overlap_ratio = overlap / len(claim_words)
 
+        # Optional neural NLI check (only when use_nli=True and CrossEncoder is loaded)
+        nli_result = self._nli_score_claim(combined_evidence_text, claim_text)
+        if nli_result is not None:
+            self.last_verification_mode = f"entity_plus_nli:{self._nli_model_name}"
+        else:
+            self.last_verification_mode = "entity_lexical"
+
         # Determine Final Status
         if contradiction_detected:
             status = ClaimStatus.CONTRADICTED
@@ -168,14 +222,22 @@ class CitationVerificationService:
             status = ClaimStatus.UNSUPPORTED
             confidence = 0.80
             explanation = "One or more critical financial entities could not be verified in cited passages."
+        elif nli_result is not None and nli_result[0] == "contradiction" and nli_result[1] >= 0.65:
+            status = ClaimStatus.CONTRADICTED
+            confidence = nli_result[1]
+            explanation = f"NLI cross-encoder flagged contradiction (p={nli_result[1]:.2f})."
+        elif nli_result is not None and nli_result[0] == "entailment" and nli_result[1] >= 0.60:
+            status = ClaimStatus.SUPPORTED
+            confidence = nli_result[1]
+            explanation = f"Verified by entity checks and NLI entailment (p={nli_result[1]:.2f})."
         elif overlap_ratio >= 0.65:
             status = ClaimStatus.SUPPORTED
             confidence = min(0.98, 0.70 + (overlap_ratio * 0.3))
-            explanation = "Claim is thoroughly established by cited evidence with verified entities."
+            explanation = "Claim is thoroughly established by cited evidence with verified entities (lexical overlap)."
         elif overlap_ratio >= 0.40:
             status = ClaimStatus.PARTIALLY_SUPPORTED
             confidence = 0.70
-            explanation = "Claim has moderate semantic overlap with cited evidence but lacks full corroboration."
+            explanation = "Claim has moderate lexical overlap with cited evidence but lacks full corroboration."
         else:
             status = ClaimStatus.UNSUPPORTED
             confidence = 0.50

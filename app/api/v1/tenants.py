@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_active_admin, get_current_user
 from app.core.exceptions import EntityAlreadyExistsError, EntityNotFoundError
 from app.db.models.user import User
 from app.db.session import get_db
@@ -16,6 +16,7 @@ router = APIRouter(prefix="/tenants", tags=["Tenants"])
 @router.post("/", response_model=TenantResponse, status_code=status.HTTP_201_CREATED)
 def create_tenant(
     data: TenantCreate,
+    current_user: User = Depends(get_current_active_admin),
     db: Session = Depends(get_db)
 ) -> TenantResponse:
     tenant_service = TenantService(db)
@@ -30,6 +31,7 @@ def create_tenant(
 def list_tenants(
     skip: int = 0,
     limit: int = 100,
+    current_user: User = Depends(get_current_active_admin),
     db: Session = Depends(get_db)
 ) -> List[TenantResponse]:
     tenant_service = TenantService(db)
@@ -52,8 +54,14 @@ def get_current_tenant(
 @router.get("/{tenant_id}", response_model=TenantResponse)
 def get_tenant(
     tenant_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ) -> TenantResponse:
+    if current_user.tenant_id != tenant_id and "ADMIN" not in current_user.role_names:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access forbidden: cannot inspect another tenant.",
+        )
     tenant_service = TenantService(db)
     try:
         return tenant_service.get_tenant_by_id(tenant_id)

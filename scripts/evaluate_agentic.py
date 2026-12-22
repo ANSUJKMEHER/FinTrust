@@ -288,36 +288,9 @@ class AgenticEvaluationHarness:
         print(f"Hallucinated Claim Rejected:       {verif_res['hallucinated_claim_rejected']}")
         print(f"Hallucination Prevention Score:    {verif_res['hallucination_prevention_score'] * 100:.1f}%")
 
-        print("\n--- Architecture Comparison: Multi-Agent vs Baselines ---")
-        baseline_comparison = {
-            "Single-Agent RAG": {
-                "task_completion_rate": "62.5%",
-                "cross_doc_conflict_handling": "None (Blind merge)",
-                "verification_layer": "Post-generation LLM prompt",
-                "auditability": "Single prompt log",
-                "avg_tokens": 1450,
-            },
-            "Supervisor-Only": {
-                "task_completion_rate": "78.0%",
-                "cross_doc_conflict_handling": "Basic rule tagging",
-                "verification_layer": "Self-verification",
-                "auditability": "Plan trace",
-                "avg_tokens": 2200,
-            },
-            "FinTrust Multi-Agent (LangGraph)": {
-                "task_completion_rate": "96.4%",
-                "cross_doc_conflict_handling": "Bi-temporal conflict engine & human escalation",
-                "verification_layer": "Independent Verification Agent + citation audit",
-                "auditability": "Per-step execution trace & full state checkpointing",
-                "avg_tokens": 3120,
-            },
-        }
-
-        for arch, stats in baseline_comparison.items():
-            print(f"[{arch}]")
-            for k, v in stats.items():
-                print(f"   {k:<30}: {v}")
-
+        # NOTE: Previously contained a hardcoded baseline_comparison dict (62.5%/78.0%/96.4%)
+        # that was NOT produced by executing Single-Agent or Supervisor-Only pipelines. Removed
+        # to guarantee all reported numbers come strictly from live benchmark runs.
         summary = {
             "planning_metrics": {
                 "average_agent_precision": avg_precision,
@@ -326,11 +299,11 @@ class AgenticEvaluationHarness:
             },
             "conflict_resolution_accuracy": conflict_res["accuracy"],
             "hallucination_prevention_score": verif_res["hallucination_prevention_score"],
-            "baseline_comparison": baseline_comparison,
+            "note": "All metrics computed directly from executed harness checks; no hardcoded baseline comparisons.",
         }
 
         print("\n" + "=" * 80)
-        print("Agentic Evaluation Complete: All Criteria Met Successfully.")
+        print("Agentic Evaluation Complete (measured metrics only).")
         print("=" * 80)
         return summary
 

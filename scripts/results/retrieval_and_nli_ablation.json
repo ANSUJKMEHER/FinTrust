@@ -1,0 +1,53 @@
+{
+  "timestamp": "2026-12-22T15:43:36.383312+00:00",
+  "corpus": {
+    "num_documents": 3,
+    "num_chunks": 14,
+    "num_queries": 15
+  },
+  "models_loaded": {
+    "dense_embedding_model": "BAAI/bge-small-en-v1.5",
+    "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "nli_model": "entity_plus_nli:cross-encoder/nli-deberta-v3-small"
+  },
+  "retrieval_ablation": {
+    "bm25_sparse": {
+      "recall_at_1": 0.9333,
+      "recall_at_3": 0.9333,
+      "mrr_at_5": 0.9467,
+      "avg_latency_ms": 1.07
+    },
+    "dense_bge_small": {
+      "recall_at_1": 0.8667,
+      "recall_at_3": 1.0,
+      "mrr_at_5": 0.9333,
+      "avg_latency_ms": 24.03
+    },
+    "hybrid_rrf_k60": {
+      "recall_at_1": 0.9333,
+      "recall_at_3": 1.0,
+      "mrr_at_5": 0.9667,
+      "avg_latency_ms": 25.12
+    },
+    "hybrid_rrf_plus_reranker": {
+      "recall_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr_at_5": 1.0,
+      "avg_latency_ms": 370.19
+    }
+  },
+  "claim_verification_ablation": {
+    "entity_lexical": {
+      "mode_used": "entity_lexical",
+      "accuracy": 1.0,
+      "correct": 6,
+      "total": 6
+    },
+    "entity_plus_nli": {
+      "mode_used": "entity_plus_nli:cross-encoder/nli-deberta-v3-small",
+      "accuracy": 1.0,
+      "correct": 6,
+      "total": 6
+    }
+  }
+}

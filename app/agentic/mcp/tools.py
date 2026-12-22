@@ -7,6 +7,7 @@ Strictly enforces tenant isolation, RBAC/ACL permissions, and audit logging.
 
 from typing import Optional, List, Dict, Any
 from uuid import UUID
+import uuid
 import re
 import dataclasses
 
@@ -299,43 +300,88 @@ def identify_financial_thresholds(document_id: str) -> List[Dict[str, Any]]:
 
 def verify_claim(claim_text: str, evidence_ids: List[str]) -> Dict[str, Any]:
     """
-    Verify a factual claim against provided evidence chunks.
+    Verify a factual claim against tenant-scoped evidence chunks.
     """
+    from app.services.citation_service import VerifiedCitation
+    from app.services.context_construction_service import EvidenceItem
+
     ctx = get_current_mcp_context()
-    verification_service = CitationVerificationService(ctx.db_session)
-    
-    # Query chunks for evidence
+    verification_service = CitationVerificationService()
+
+    # Query chunks strictly scoped to the caller's tenant_id (prevents cross-tenant IDOR)
     chunk_uuids = []
     for eid in evidence_ids:
         try:
             chunk_uuids.append(UUID(eid))
         except ValueError:
             pass
-            
+
     chunks = []
     if chunk_uuids:
         chunks = ctx.db_session.execute(
-            select(DocumentChunk).where(DocumentChunk.id.in_(chunk_uuids))
+            select(DocumentChunk).where(
+                DocumentChunk.id.in_(chunk_uuids),
+                DocumentChunk.tenant_id == ctx.tenant_id,
+            )
         ).scalars().all()
-        
-    combined_evidence = " ".join([c.chunk_text for c in chunks])
-    if not combined_evidence:
+
+    if not chunks:
         return {
             "claim": claim_text,
-            "verdict": "UNVERIFIED",
+            "verdict": "UNVERIFIABLE",
             "supported": False,
             "confidence": 0.0,
-            "reason": "No accessible evidence chunks found for provided IDs.",
+            "reason": "No accessible evidence chunks found for provided IDs in caller tenant.",
         }
-    
-    res = verification_service.verify_claim(claim_text, combined_evidence)
+
+    evidence_registry: Dict[str, EvidenceItem] = {}
+    citations: List[VerifiedCitation] = []
+    for idx, c in enumerate(chunks, start=1):
+        eid = str(c.id)
+        text = getattr(c, "content", "") or ""
+        evidence_registry[eid] = EvidenceItem(
+            evidence_id=eid,
+            chunk_id=c.id,
+            document_id=c.document_id,
+            document_version_id=c.document_version_id,
+            document_title=getattr(c, "section_heading", None) or "Document",
+            document_classification="INTERNAL",
+            page_number=c.page_number,
+            section_heading=getattr(c, "section_heading", None),
+            heading_breadcrumb=getattr(c, "heading_breadcrumb", None),
+            content=text,
+            token_count=getattr(c, "token_count", len(text.split())),
+            relevance_score=1.0,
+        )
+        citations.append(
+            VerifiedCitation(
+                citation_id=uuid.uuid4(),
+                raw_citation_text=f"[{eid}]",
+                is_valid=True,
+                evidence_id=eid,
+                document_id=c.document_id,
+                document_version_id=c.document_version_id,
+                chunk_id=c.id,
+                document_title=getattr(c, "section_heading", None) or "Document",
+                section_heading=getattr(c, "section_heading", None),
+                page_number=c.page_number,
+                supporting_text_span=text[:200],
+            )
+        )
+
+    res = verification_service.verify_claim(
+        claim_text=claim_text,
+        claim_index=1,
+        citations=citations,
+        evidence_registry=evidence_registry,
+    )
     return {
         "claim": claim_text,
-        "verdict": "SUPPORTED" if res.supported else "CONTRADICTED",
-        "supported": res.supported,
-        "confidence": res.confidence,
-        "hallucination_risk": res.hallucination_risk,
-        "missing_entities": res.missing_entities,
+        "verdict": res.status.value,
+        "supported": res.status.value == "SUPPORTED",
+        "confidence": res.confidence_score,
+        "entity_verification": res.entity_verification,
+        "explanation": res.explanation,
     }
 
 
@@ -365,7 +411,10 @@ def check_numeric_claim(claimed_value: str, claimed_metric: str, evidence_id: st
     try:
         chunk_uuid = UUID(evidence_id)
         chunk = ctx.db_session.execute(
-            select(DocumentChunk).where(DocumentChunk.id == chunk_uuid)
+            select(DocumentChunk).where(
+                DocumentChunk.id == chunk_uuid,
+                DocumentChunk.tenant_id == ctx.tenant_id,
+            )
         ).scalar_one_or_none()
     except Exception:
         chunk = None
@@ -399,7 +448,10 @@ def check_regulatory_reference(statute_code: str, evidence_id: str) -> Dict[str,
     ctx = get_current_mcp_context()
     try:
         chunk = ctx.db_session.execute(
-            select(DocumentChunk).where(DocumentChunk.id == UUID(evidence_id))
+            select(DocumentChunk).where(
+                DocumentChunk.id == UUID(evidence_id),
+                DocumentChunk.tenant_id == ctx.tenant_id,
+            )
         ).scalar_one_or_none()
     except Exception:
         chunk = None
@@ -424,7 +476,10 @@ def inspect_evidence_support(finding_id: str) -> Dict[str, Any]:
     ctx = get_current_mcp_context()
     try:
         chunk = ctx.db_session.execute(
-            select(DocumentChunk).where(DocumentChunk.id == UUID(finding_id))
+            select(DocumentChunk).where(
+                DocumentChunk.id == UUID(finding_id),
+                DocumentChunk.tenant_id == ctx.tenant_id,
+            )
         ).scalar_one_or_none()
     except Exception:
         chunk = None

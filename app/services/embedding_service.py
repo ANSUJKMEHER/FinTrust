@@ -52,27 +52,32 @@ class EmbeddingService:
         return cls._model
 
     def _deterministic_embedding(self, text: str) -> List[float]:
-        """Generates a deterministic, normalized 384-dimensional vector based on token hashing.
-        
-        Used when the external neural model weights cannot be downloaded or in constrained environments.
+        """Generates a deterministic, normalized 384-dimensional vector using position-independent
+        unigram + bigram feature hashing.
+
+        Fallback ONLY when SentenceTransformer weights cannot be loaded (e.g., offline CI).
         """
+        logger.warning(
+            "Using deterministic hash fallback embedding (NOT semantic neural embeddings). "
+            "Install `sentence-transformers` and unset FINTRUST_USE_MOCK_EMBEDDINGS for real retrieval."
+        )
         dim = self.dimension
         vec = np.zeros(dim, dtype=np.float32)
-        words = text.lower().split()
-        if not words:
-            # Non-zero normalized unit vector for empty input
+        import re as _re
+        tokens = _re.findall(r"[a-z0-9]+", text.lower())
+        if not tokens:
             vec[0] = 1.0
             return vec.tolist()
 
-        for idx, word in enumerate(words):
-            # Map word to multiple vector indices using SHA-256
-            h = hashlib.sha256(f"{word}_{idx}".encode("utf-8")).digest()
-            for i in range(0, min(16, len(h) - 1), 2):
-                pos = (h[i] * 256 + h[i + 1]) % dim
-                weight = ((h[i] % 100) / 50.0) - 1.0  # -1.0 to 1.0
-                vec[pos] += weight
+        features = list(tokens) + [f"{tokens[i]}_{tokens[i + 1]}" for i in range(len(tokens) - 1)]
+        for feat in features:
+            # Position-independent signed feature hashing (Weinberger et al., 2009)
+            h = hashlib.sha256(feat.encode("utf-8")).digest()
+            pos = int.from_bytes(h[:4], "little") % dim
+            sign = 1.0 if (h[4] & 1) == 0 else -1.0
+            weight = 1.0 + (0.5 if "_" in feat else 0.0)
+            vec[pos] += sign * weight
 
-        # L2 Normalize
         norm = np.linalg.norm(vec)
         if norm > 0:
             vec = vec / norm

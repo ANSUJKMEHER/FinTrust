@@ -72,14 +72,14 @@ class RerankingService:
             try:
                 pairs = [(clean_query, c.get("content", "")) for c in candidates]
                 scores = model.predict(pairs)
-                # Attach scores
+                # Attach scores — apply sigmoid uniformly across ALL logits to preserve
+                # monotonic ordering (mixing sigmoid(logit) in (0,1) with raw negative logits
+                # inverts rankings when logits < -10!).
                 for idx, candidate in enumerate(candidates):
-                    score = float(scores[idx])
-                    # Sigmoid transform if logits are returned
-                    if score < -10 or score > 10:
-                        candidate["cross_encoder_score"] = 1.0 / (1.0 + math.exp(-score))
-                    else:
-                        candidate["cross_encoder_score"] = score
+                    raw_logit = float(scores[idx])
+                    clipped = max(-60.0, min(60.0, raw_logit))
+                    candidate["cross_encoder_raw_logit"] = raw_logit
+                    candidate["cross_encoder_score"] = 1.0 / (1.0 + math.exp(-clipped))
             except Exception as e:
                 logger.warning(f"CrossEncoder predict failed: {e}. Falling back to lexical ranking.")
                 for c in candidates:

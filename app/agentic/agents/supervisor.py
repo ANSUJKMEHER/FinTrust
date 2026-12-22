@@ -236,7 +236,8 @@ class SupervisorAgent(BaseAgent):
         if any(f.get("category") == "REQUIRES_HUMAN_REVIEW" for f in compliance_findings):
             human_reqs.append("One or more compliance obligations require formal legal/audit interpretation.")
 
-        # Construct Executive Summary
+        # Construct Executive Summary (use llm_provider when supplied and live; label mode honestly)
+        synthesis_mode = "deterministic_template"
         exec_summary = (
             f"Automated multi-agent compliance investigation for objective: '{query}'. "
             f"Analyzed {len(docs_examined)} document(s) across {len(evidence_registry)} evidence item(s). "
@@ -244,6 +245,23 @@ class SupervisorAgent(BaseAgent):
             f"Verification outcome: {supported_cnt}/{max(1, total_claims)} claims supported with "
             f"{verification_summary['faithfulness_score']:.1%} faithfulness score."
         )
+        if llm_provider is not None and getattr(llm_provider, "provider_name", "mock") != "mock":
+            try:
+                synth_prompt = (
+                    f"Summarize the following verified compliance audit findings in 2-3 concise sentences. "
+                    f"Do NOT invent any numbers or citations.\nObjective: {query}\n"
+                    f"Documents: {len(docs_examined)} | Requirements: {len(compliance_findings)} | "
+                    f"Conflicts: {len(conflicts)} | Supported: {supported_cnt}/{max(1, total_claims)} "
+                    f"({verification_summary['faithfulness_score']:.1%})\n"
+                    f"Citations: {', '.join(all_citations[:8])}"
+                )
+                llm_resp = llm_provider.generate(synth_prompt)
+                content = getattr(llm_resp, "content", None) or (llm_resp if isinstance(llm_resp, str) else "")
+                if content and len(content.strip()) > 20:
+                    exec_summary = content.strip()
+                    synthesis_mode = f"llm:{getattr(llm_provider, 'provider_name', 'custom')}"
+            except Exception:
+                synthesis_mode = "deterministic_template_fallback"
 
         conclusion = (
             f"Investigation concluded under task profile '{task_type}'. "
@@ -255,7 +273,7 @@ class SupervisorAgent(BaseAgent):
             "executive_summary": exec_summary,
             "investigation_objective": query,
             "documents_examined": docs_examined,
-            "research_methodology": "LangGraph multi-agent hybrid search, deterministic entity extraction, and independent citation verification.",
+            "research_methodology": f"LangGraph multi-agent hybrid search, deterministic entity extraction, citation verification ({synthesis_mode}).",
             "regulatory_requirements": [
                 {"requirement": f["requirement_text"], "statute": f.get("statutory_reference"), "citation": f["citations"][0] if f.get("citations") else "N/A"}
                 for f in compliance_findings if f.get("category") == "CONFIRMED_REQUIREMENT"

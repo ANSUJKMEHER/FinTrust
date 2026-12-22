@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, require_roles
 from app.db.models.user import User
 from app.db.models.workflow import WorkflowTaskType, WorkflowStatus, ApprovalStatus
 from app.db.session import get_db
@@ -405,7 +405,7 @@ def get_workflow_trace(
 def submit_human_approval(
     workflow_id: UUID,
     request: HumanApprovalRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles("COMPLIANCE_OFFICER", "ADMIN")),
     db: Session = Depends(get_db),
 ) -> HumanApprovalResponse:
     """

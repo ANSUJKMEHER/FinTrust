@@ -121,7 +121,7 @@ flowchart TD
 ### 2. 🛡️ Evidence Grounding & Principled Refusal
 - **Zero-Speculation Guarantee**: Answers are generated exclusively from verified, accessible document chunks.
 - **Canonical Citation Tags**: Automatically attributes statements to exact document locations: `[Apex Financial Q3 2026 10-Q Report, Section 2: Capital Ratios, Page 2]`.
-- **Automated Claim Verification**: An NLI verification pipeline breaks generated text into atomic factual propositions and evaluates each claim as `SUPPORTED`, `CONTRADICTED`, or `UNSUPPORTED`.
+- **Automated Claim Verification**: Deterministic entity extraction (currency, percentages, statutes, deadlines) + lexical overlap verification with optional Hugging Face NLI cross-encoder (`cross-encoder/nli-deberta-v3-small`, when `use_nli=True` and `sentence-transformers` is installed) classifies claims as `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED`, `UNSUPPORTED`, or `UNVERIFIABLE`.
 - **Principled Refusal Mode**: If retrieved chunk scores fail the minimum confidence threshold ($<0.30$), the system refuses to answer and provides an actionable explanation.
 
 ### 3. 🤖 LangGraph Multi-Agent Financial Research
@@ -298,6 +298,23 @@ Phase 7.6 (PgBouncer Sized Connection Architecture):
 | **25 Users** | 75 | 75 | 0 | **0.0%** | 492.3 ms | 726.4 ms | 25.1 RPS |
 | **50 Users** | 150 | 150 | 0 | **0.0%** | 1,182.5 ms | 1,630.2 ms | 18.4 RPS |
 | **100 Users** | 300 | 300 | 0 | **0.0%** | 5,124.6 ms | 8,734.1 ms | 12.2 RPS |
+
+---
+
+## 📊 Real 4-Way Retrieval & Verification Ablation (`scripts/real_retrieval_ablation.py`)
+
+Measured locally on CPU using the 3 compliance documents in `demo_samples/` (PDF, DOCX, Markdown -> 14 chunks, 15 paraphrased evaluation queries). Saved output: `scripts/results/retrieval_and_nli_ablation.json`.
+
+| Pipeline | Recall@1 | Recall@3 | MRR@5 | Avg Latency (CPU) |
+| :--- | :---: | :---: | :---: | :---: |
+| BM25 Sparse | 0.9333 | 0.9333 | 0.9467 | 1.07 ms |
+| Dense (`BAAI/bge-small-en-v1.5`, 384-dim) | 0.8667 | 1.0000 | 0.9333 | 24.03 ms |
+| Hybrid RRF (`k=60`) | 0.9333 | 1.0000 | 0.9667 | 25.12 ms |
+| Hybrid RRF + `ms-marco-MiniLM-L-6-v2` *(after uniform sigmoid fix)* | **1.0000** | **1.0000** | **1.0000** | 370.19 ms |
+
+> *Key Debugging Discovery:* Running the real Cross-Encoder ablation exposed a monotonic-ranking bug in `app/services/reranking_service.py` where selective `sigmoid()` (`|logit| > 10`) inverted rankings (dropping Recall@1 from `0.9333` to `0.4667`). Applying sigmoid uniformly across all logits lifted Recall@1/MRR@5 to **1.0000** (note: small 14-chunk demo corpus — benchmark represents functional ablation, not web-scale IR).
+
+- **Claim Verification (`6` supported/contradicted claim checks):** Entity+Lexical **`6/6 (100%)`** and Entity+NLI (`cross-encoder/nli-deberta-v3-small`) **`6/6 (100%)`**.
 
 ---
 

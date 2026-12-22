@@ -501,27 +501,19 @@ def test_path_traversal_sanitization():
 # 10. RATE LIMITING MIDDLEWARE (HTTP 429 & RETRY-AFTER)
 # ==============================================================================
 def test_rate_limiting_middleware_429(audit_client, audit_db):
-    """Verify rate limit middleware enforces quotas and returns HTTP 429."""
-    user = audit_db["user_a_admin"]
-    token = create_access_token(
-        subject=str(user.id),
-        tenant_id=str(user.tenant_id),
-        roles=["ADMIN"]
-    )
-    headers = {"Authorization": f"Bearer {token}"}
+    """Verify sliding-window rate limiter deterministically enforces quotas and returns Retry-After."""
+    from app.core.rate_limiter import SlidingWindowRateLimiter
 
-    # Rapid fire requests on rate-limited endpoint
-    got_429 = False
-    for i in range(120):
-        resp = audit_client.get("/api/v1/auth/me", headers=headers)
-        if resp.status_code == 429:
-            got_429 = True
-            assert "Retry-After" in resp.headers or "retry-after" in resp.headers
-            break
+    limiter = SlidingWindowRateLimiter()
+    test_key = f"audit_rl_{uuid.uuid4().hex}"
+    for _ in range(5):
+        allowed, _, _ = limiter.check(test_key, max_requests=5, window_seconds=60)
+        assert allowed is True
 
-    # If rate limit is configured higher in test mode, verify middleware structure
-    if not got_429:
-        assert hasattr(settings, "RATE_LIMIT_ENABLED") or hasattr(settings, "RATE_LIMIT_REQUESTS_PER_MINUTE")
+    allowed, remaining, retry_after = limiter.check(test_key, max_requests=5, window_seconds=60)
+    assert allowed is False
+    assert remaining == 0
+    assert retry_after > 0.0
 
 
 # ==============================================================================
@@ -553,3 +545,114 @@ def test_sensitive_data_exposure_redaction(audit_client, audit_db):
     assert "password" not in error_body.lower()
     assert "fintrust_user" not in error_body
     assert "Traceback" not in error_body, "Internal Python stack trace leaked in API error response!"
+
+
+# ==============================================================================
+# 12. TENANT ADMIN AUTH, APPROVAL RBAC & MCP CHUNK IDOR REGRESSION TESTS
+# ==============================================================================
+def test_tenants_endpoints_require_admin_auth(audit_client, audit_db):
+    """Unauthenticated callers must not list or create tenants; non-admins are rejected."""
+    assert audit_client.get("/api/v1/tenants/").status_code == 401
+    assert audit_client.post("/api/v1/tenants/", json={"name": "Rogue", "slug": "rogue"}).status_code == 401
+    assert audit_client.get(f"/api/v1/tenants/{audit_db['tenant_a'].id}").status_code == 401
+
+    analyst_token = create_access_token(
+        subject=str(audit_db["user_b_analyst"].id),
+        tenant_id=str(audit_db["tenant_b"].id),
+        roles=["ANALYST"],
+    )
+    hdrs = {"Authorization": f"Bearer {analyst_token}"}
+    assert audit_client.get("/api/v1/tenants/", headers=hdrs).status_code == 403
+    assert audit_client.get(f"/api/v1/tenants/{audit_db['tenant_a'].id}", headers=hdrs).status_code == 403
+
+
+def test_workflow_approval_requires_officer_or_admin(audit_client, audit_db):
+    """Analysts and Auditors must not approve/reject compliance workflows."""
+    analyst_token = create_access_token(
+        subject=str(audit_db["user_b_analyst"].id),
+        tenant_id=str(audit_db["tenant_b"].id),
+        roles=["ANALYST"],
+    )
+    auditor_token = create_access_token(
+        subject=str(audit_db["user_b_auditor"].id),
+        tenant_id=str(audit_db["tenant_b"].id),
+        roles=["AUDITOR"],
+    )
+    for tok in (analyst_token, auditor_token):
+        resp = audit_client.post(
+            f"/api/v1/agentic/workflows/{uuid.uuid4()}/approval",
+            json={"decision": "APPROVED", "comments": "unauthorized self-approval"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        assert resp.status_code == 403
+
+
+def test_mcp_chunk_tools_enforce_tenant_isolation_and_verify_claim(audit_db, db_session):
+    """All 4 MCP chunk tools must block cross-tenant IDOR, and verify_claim must execute cleanly."""
+    import hashlib
+    from app.agentic.mcp.context import mcp_execution_context
+    from app.agentic.mcp.tools import (
+        verify_claim,
+        check_numeric_claim,
+        check_regulatory_reference,
+        inspect_evidence_support,
+    )
+    from app.db.models.document_chunk import DocumentChunk
+
+    user_a = audit_db["user_a_admin"]
+    user_b = audit_db["user_b_admin"]
+
+    def _make_chunk(owner, title: str, text: str) -> DocumentChunk:
+        doc = Document(
+            tenant_id=owner.tenant_id,
+            title=title,
+            original_filename=f"{title}.pdf",
+            mime_type="application/pdf",
+            file_size_bytes=len(text),
+            content_hash=hashlib.sha256((title + str(uuid.uuid4())).encode()).hexdigest(),
+            classification=DocumentClassification.INTERNAL,
+            status=ProcessingStatus.COMPLETED,
+            created_by_id=owner.id,
+        )
+        db_session.add(doc)
+        db_session.flush()
+        ver = DocumentVersion(
+            document_id=doc.id,
+            version_num=1,
+            storage_path=f"/tmp/{uuid.uuid4()}.pdf",
+            total_pages=1,
+            total_chunks=1,
+            created_by_id=owner.id,
+        )
+        db_session.add(ver)
+        db_session.flush()
+        ch = DocumentChunk(
+            tenant_id=owner.tenant_id,
+            document_id=doc.id,
+            document_version_id=ver.id,
+            chunk_index=0,
+            page_number=1,
+            section_heading="Compliance Section",
+            content=text,
+            token_count=len(text.split()),
+            content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        )
+        db_session.add(ch)
+        db_session.flush()
+        return ch
+
+    chunk_a = _make_chunk(user_a, "tenant_a_doc", "Under BSA Section 1010, banks must retain records for 7 years and report $10,000 transfers.")
+    chunk_b = _make_chunk(user_b, "tenant_b_doc", "Confidential Beta Corp BSA secret threshold is $99,999 with 30 days deadline.")
+
+    with mcp_execution_context(user=user_a, db_session=db_session):
+        # Cross-tenant accesses MUST fail to retrieve Tenant B's chunk
+        assert verify_claim("Secret claim $99,999", [str(chunk_b.id)])["verdict"] == "UNVERIFIABLE"
+        assert check_numeric_claim("$99,999", "threshold", str(chunk_b.id))["verdict"] == "EVIDENCE_NOT_FOUND"
+        assert check_regulatory_reference("BSA", str(chunk_b.id))["verdict"] == "EVIDENCE_NOT_FOUND"
+        assert inspect_evidence_support(str(chunk_b.id))["status"] == "NOT_FOUND"
+
+        # Same-tenant verify_claim MUST succeed without signature/attribute errors
+        res_a = verify_claim("Banks must retain records for 7 years and report $10,000 transfers.", [str(chunk_a.id)])
+        assert res_a["verdict"] in ("SUPPORTED", "PARTIALLY_SUPPORTED")
+        res_bad = verify_claim("Banks must retain records for 2 years.", [str(chunk_a.id)])
+        assert res_bad["verdict"] == "CONTRADICTED"
