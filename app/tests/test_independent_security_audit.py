@@ -619,7 +619,7 @@ def test_mcp_chunk_tools_enforce_tenant_isolation_and_verify_claim(audit_db, db_
         ver = DocumentVersion(
             document_id=doc.id,
             version_num=1,
-            storage_path=f"/tmp/{uuid.uuid4()}.pdf",
+            storage_path=f"test_fixtures/{uuid.uuid4()}.pdf",
             total_pages=1,
             total_chunks=1,
             created_by_id=owner.id,
